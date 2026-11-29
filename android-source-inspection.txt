@@ -1,0 +1,304 @@
+=== ANDROID MANIFEST ===
+project/app/src/main/AndroidManifest.xml
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Classic Bluetooth (HC-05). Android 12+ asks for BLUETOOTH_CONNECT at run time. -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <application
+        android:allowBackup="false"
+        android:label="Patrol bot"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+
+=== JAVA/KOTLIN SOURCE ===
+project/app/src/main/java/ng/eazylife/patrolbot/MainActivity.java
+
+--- project/app/src/main/java/ng/eazylife/patrolbot/MainActivity.java ---
+package ng.eazylife.patrolbot;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothSocket;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Shows the web page (assets/index.html) full screen and gives it classic
+ * Bluetooth (SPP) through a small bridge named "Android".
+ *
+ *   page -> app : Android.connect(), Android.send("F"), Android.disconnect()
+ *   app -> page : window.onRobotLine("STATUS,..."), window.onLink("connected" | "lost" | "error", message)
+ */
+public class MainActivity extends Activity {
+
+    // The standard Serial Port Profile ID that the HC-05 uses.
+    private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+    private static final int REQ_BLUETOOTH = 1;
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService writer = Executors.newSingleThreadExecutor(); // keeps commands in order
+
+    private WebView web;
+    private BluetoothAdapter adapter;
+    private BluetoothSocket socket;
+    private OutputStream out;
+    private volatile boolean connected = false;
+    private volatile boolean userClosed = false;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        BluetoothManager manager = getSystemService(BluetoothManager.class);
+        adapter = (manager != null) ? manager.getAdapter() : null;
+
+        web = new WebView(this);
+        setContentView(web);
+
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setTextZoom(100);
+
+        web.setWebViewClient(new WebViewClient());
+        web.setLongClickable(false);
+        web.setHapticFeedbackEnabled(false);
+        web.addJavascriptInterface(new Bridge(), "Android");
+        web.loadUrl("file:///android_asset/index.html");
+    }
+
+    // ---------- What the web page can call ----------
+    private class Bridge {
+        @JavascriptInterface
+        public void connect() {
+            ui.post(new Runnable() { public void run() { beginConnect(); } });
+        }
+
+        @JavascriptInterface
+        public void disconnect() {
+            // Queued behind any pending "S" so the robot gets its stop command first.
+            writer.execute(new Runnable() { public void run() { closeSocket(); } });
+        }
+
+        @JavascriptInterface
+        public void send(final String text) {
+            writer.execute(new Runnable() { public void run() { write(text); } });
+        }
+    }
+
+    private void write(String text) {
+        try {
+            if (out != null && connected) {
+                out.write(text.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            }
+        } catch (IOException e) {
+            onLost();
+        }
+    }
+
+    // ---------- Choosing and opening the HC-05 ----------
+    private void beginConnect() {
+        if (adapter == null) {
+            link("error", "This phone has no Bluetooth.");
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQ_BLUETOOTH);
+            return;
+        }
+        if (!adapter.isEnabled()) {
+            link("error", "Turn Bluetooth on, then tap Connect.");
+            return;
+        }
+        Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+        if (bonded == null || bonded.isEmpty()) {
+            link("error", "No paired devices. Pair the HC-05 in Bluetooth settings first.");
+            return;
+        }
+
+        final List<BluetoothDevice> devices = new ArrayList<BluetoothDevice>(bonded);
+        String[] names = new String[devices.size()];
+        for (int i = 0; i < names.length; i++) {
+            String name = devices.get(i).getName();
+            names[i] = (name == null ? "Unknown device" : name) + "\n" + devices.get(i).getAddress();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Choose the HC-05")
+                .setItems(names, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        connectTo(devices.get(which));
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_BLUETOOTH) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                beginConnect();
+            } else {
+                link("error", "Bluetooth permission was denied. Allow it in the app settings.");
+            }
+        }
+    }
+
+    private void connectTo(final BluetoothDevice device) {
+        closeSocket();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    adapter.cancelDiscovery();
+                    BluetoothSocket s = null;
+                    try {
+                        s = device.createRfcommSocketToServiceRecord(SPP_UUID);
+                        s.connect();                   // waits a few seconds
+                    } catch (IOException first) {
+                        // Fallback that many HC-05 setups need: open RFCOMM channel 1 directly.
+                        try { if (s != null) s.close(); } catch (IOException ignored) { }
+                        s = (BluetoothSocket) device.getClass()
+                                .getMethod("createRfcommSocket", int.class)
+                                .invoke(device, 1);
+                        s.connect();
+                    }
+                    socket = s;
+                    out = s.getOutputStream();
+                    userClosed = false;
+                    connected = true;
+                    link("connected", "");
+                    readLoop(s.getInputStream());
+                } catch (Exception e) {
+                    cleanup();
+                    String why = (e.getMessage() != null) ? e.getMessage() : e.getClass().getSimpleName();
+                    link("error", "Couldn\u2019t connect (" + why + "). Check the robot is on, in range, and not connected to another app.");
+                }
+            }
+        }).start();
+    }
+
+    // ---------- Reading the robot's messages ----------
+    private void readLoop(InputStream in) {
+        StringBuilder line = new StringBuilder();
+        byte[] buffer = new byte[256];
+        try {
+            int count;
+            while ((count = in.read(buffer)) != -1) {
+                String chunk = new String(buffer, 0, count, StandardCharsets.UTF_8);
+                for (int i = 0; i < chunk.length(); i++) {
+                    char c = chunk.charAt(i);
+                    if (c == '\n') {
+                        String text = line.toString().trim();
+                        line.setLength(0);
+                        if (text.length() > 0) deliver(text);
+                    } else if (c != '\r') {
+                        line.append(c);
+                        if (line.length() > 400) line.setLength(0);   // never let junk pile up
+                    }
+                }
+            }
+        } catch (IOException e) {
+            // fall through: the link is gone
+        }
+        if (!userClosed) onLost();
+    }
+
+    private void deliver(final String text) {
+        ui.post(new Runnable() {
+            public void run() {
+                web.evaluateJavascript("window.onRobotLine && window.onRobotLine(" + JSONObject.quote(text) + ")", null);
+            }
+        });
+    }
+
+    private void link(final String state, final String message) {
+        ui.post(new Runnable() {
+            public void run() {
+                web.evaluateJavascript("window.onLink && window.onLink("
+                        + JSONObject.quote(state) + "," + JSONObject.quote(message) + ")", null);
+            }
+        });
+    }
+
+    // ---------- Closing ----------
+    private void onLost() {
+        if (!connected) return;
+        cleanup();
+        link("lost", "");
+    }
+
+    private void closeSocket() {
+        userClosed = true;
+        cleanup();
+    }
+
+    private void cleanup() {
+        connected = false;
+        try { if (socket != null) socket.close(); } catch (IOException ignored) { }
+        socket = null;
+        out = null;
+    }
+
+    // Safety: if the app goes to the background (screen off, another app), stop the robot.
+    @Override
+    protected void onPause() {
+        super.onPause();
+        writer.execute(new Runnable() { public void run() { write("S"); } });
+    }
+
+    @Override
+    protected void onDestroy() {
+        closeSocket();
+        writer.shutdownNow();
+        web.destroy();
+        super.onDestroy();
+    }
+}
