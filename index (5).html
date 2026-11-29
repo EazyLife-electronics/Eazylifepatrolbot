@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#E6ECEF">
+<title>EazyLife patrol bot</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  color-scheme: light dark;
+  --bg:#E6ECEF; --panel:#F7FAFB; --line:#C3CFD6; --ink:#13232E; --muted:#586A76;
+  --ok:#23805F; --warn:#B87A00; --crit:#CF2F26; --accent:#1F4FD1; --on:#fff;
+  --state:var(--muted);
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#0F1A21; --panel:#17262F; --line:#2B3F4B; --ink:#E4ECF0; --muted:#8FA2AE;
+         --ok:#3CB58A; --warn:#E3A91A; --crit:#F0564D; --accent:#7399FF; --on:#0F1A21; }
+}
+html[data-gas="ok"]{ --state:var(--ok); }
+html[data-gas="warning"]{ --state:var(--warn); }
+html[data-gas="critical"]{ --state:var(--crit); }
+*{ box-sizing:border-box; }
+html,body{ margin:0; background:var(--bg); color:var(--ink); }
+body{
+  font-family:"Barlow Semi Condensed","Arial Narrow",system-ui,sans-serif;
+  font-size:18px; line-height:1.3;
+  padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  -webkit-tap-highlight-color:transparent;
+}
+main{ max-width:520px; margin:0 auto; padding:14px 18px 28px; }
+button{ font:inherit; color:inherit; }
+:focus-visible{ outline:3px solid var(--accent); outline-offset:2px; }
+
+header{ display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+h1{ font-size:26px; font-weight:700; margin:0; flex:1 1 auto; }
+#connectBtn{
+  border:0; border-radius:999px; padding:10px 20px; font-weight:600;
+  background:var(--accent); color:var(--on); cursor:pointer;
+}
+#connectBtn[data-on="true"]{ background:transparent; color:var(--ink); box-shadow:inset 0 0 0 2px var(--line); }
+#connectBtn:disabled{ opacity:.45; }
+.link{ flex:1 0 100%; display:flex; align-items:center; gap:8px; color:var(--muted); font-size:16px; }
+#dot{ width:10px; height:10px; border-radius:50%; background:var(--line); }
+#dot.on{ background:var(--ok); } #dot.stale{ background:var(--warn); }
+#unsupported{ margin:14px 0 0; padding:12px 14px; border-radius:8px; background:var(--panel); box-shadow:inset 4px 0 0 var(--crit); }
+
+#banner{ margin:14px 0 0; padding:12px 14px; border-radius:8px; background:var(--state); color:#fff; font-weight:600; }
+@media (prefers-color-scheme: dark){ #banner{ color:#0F1A21; } }
+
+/* Gas meter: the main thing on the page */
+.meter{ margin-top:18px; }
+.reading{ display:flex; align-items:baseline; gap:14px; }
+.num{ font-size:84px; font-weight:700; line-height:.95; font-variant-numeric:tabular-nums; }
+.state{ font-size:22px; font-weight:600; color:var(--state); }
+.track{ position:relative; height:32px; margin:14px 0 10px; border-radius:6px; background:var(--line); overflow:hidden; }
+#fill{ position:absolute; inset:0 auto 0 0; width:0; background:var(--state); transition:width .3s ease; }
+.tick{ position:absolute; top:0; bottom:0; width:3px; margin-left:-1px; box-shadow:0 0 0 1px var(--bg); }
+.tick.base{ background:var(--ink); } .tick.warn{ background:var(--warn); } .tick.crit{ background:var(--crit); }
+.legend{ display:flex; flex-wrap:wrap; gap:4px 16px; font-size:16px; color:var(--muted); }
+.legend i{ display:inline-block; width:10px; height:10px; margin-right:6px; border-radius:2px; vertical-align:-1px; }
+.legend .base{ background:var(--ink); } .legend .warn{ background:var(--warn); } .legend .crit{ background:var(--crit); }
+
+.readouts{ display:flex; margin-top:22px; border-top:1px solid var(--line); border-bottom:1px solid var(--line); }
+.readouts > div{ flex:1; padding:12px 0 12px 14px; border-left:1px solid var(--line); }
+.readouts > div:first-child{ border-left:0; padding-left:0; }
+.readouts b{ display:block; font-size:30px; font-weight:700; font-variant-numeric:tabular-nums; }
+.readouts span{ color:var(--muted); font-size:15px; }
+#dist.near{ color:var(--crit); } #dist.mid{ color:var(--warn); }
+#event{ min-height:1.4em; margin:10px 0 0; color:var(--muted); font-size:16px; }
+
+/* Driving */
+.modes{ display:flex; margin-top:14px; border-radius:999px; box-shadow:inset 0 0 0 2px var(--line); padding:3px; }
+.modes button{ flex:1; border:0; background:transparent; padding:10px; border-radius:999px; font-weight:600; cursor:pointer; }
+.modes button[aria-pressed="true"]{ background:var(--ink); color:var(--bg); }
+#pad{
+  --s:min(27vw,104px);
+  display:grid; grid-template-columns:repeat(3,var(--s)); grid-template-rows:repeat(3,var(--s));
+  gap:10px; justify-content:center; margin:18px 0 6px; touch-action:none; user-select:none; -webkit-user-select:none;
+}
+#pad.locked{ opacity:.4; }
+#pad button{
+  border:0; border-radius:22px; background:var(--panel); box-shadow:inset 0 0 0 2px var(--line);
+  display:grid; place-items:center; cursor:pointer; touch-action:none; -webkit-touch-callout:none;
+}
+#pad button.on{ background:var(--accent); box-shadow:none; color:var(--on); }
+#pad svg{ width:38%; fill:currentColor; }
+#pad .l svg{ transform:rotate(-90deg); } #pad .r svg{ transform:rotate(90deg); } #pad .b svg{ transform:rotate(180deg); }
+#pad .f{ grid-area:1/2; } #pad .l{ grid-area:2/1; } #pad .r{ grid-area:2/3; } #pad .b{ grid-area:3/2; }
+#pad .stop{ grid-area:2/2; border-radius:50%; background:var(--crit); color:#fff; font-weight:700; font-size:22px; box-shadow:none; }
+.hint{ text-align:center; color:var(--muted); font-size:15px; margin:0; }
+
+details{ margin-top:22px; }
+summary{ cursor:pointer; color:var(--muted); }
+pre{ margin:8px 0 0; padding:10px; max-height:220px; overflow:auto; background:var(--panel); border-radius:8px; font-size:13px; line-height:1.35; white-space:pre-wrap; }
+@media (prefers-reduced-motion: reduce){ #fill{ transition:none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Patrol bot</h1>
+    <button id="connectBtn" type="button">Connect</button>
+    <div class="link"><span id="dot"></span><span id="linkText">Not connected</span></div>
+  </header>
+
+  <p id="unsupported" hidden>This browser can’t use Web Serial. Pair the HC-05 in your phone’s Bluetooth settings, then open this page in Chrome on Android.</p>
+  <div id="banner" role="alert" hidden></div>
+
+  <section class="meter" aria-label="Gas level">
+    <div class="reading"><span class="num" id="gasRaw">–</span><span class="state" id="gasState">No data</span></div>
+    <div class="track">
+      <div id="fill"></div>
+      <i class="tick base" id="tBase" hidden></i><i class="tick warn" id="tWarn" hidden></i><i class="tick crit" id="tCrit" hidden></i>
+    </div>
+    <div class="legend">
+      <span><i class="base"></i>Normal air <b id="vBase">–</b></span>
+      <span><i class="warn"></i>Warning <b id="vWarn">–</b></span>
+      <span><i class="crit"></i>Danger <b id="vCrit">–</b></span>
+    </div>
+  </section>
+
+  <section class="readouts" aria-label="Sensors">
+    <div><b id="dist">–</b><span>Distance, cm</span></div>
+    <div><b id="temp">–</b><span>Temperature, °C</span></div>
+    <div><b id="hum">–</b><span>Humidity, %</span></div>
+  </section>
+  <p id="event" aria-live="polite"></p>
+
+  <div class="modes" role="group" aria-label="Mode">
+    <button type="button" id="mManual" aria-pressed="false">Manual</button>
+    <button type="button" id="mPatrol" aria-pressed="false">Patrol</button>
+  </div>
+
+  <div id="pad" aria-label="Drive pad">
+    <button type="button" class="f" data-cmd="F" aria-label="Forward"><svg viewBox="0 0 24 24"><path d="M12 4l9 15H3z"/></svg></button>
+    <button type="button" class="l" data-cmd="L" aria-label="Turn left"><svg viewBox="0 0 24 24"><path d="M12 4l9 15H3z"/></svg></button>
+    <button type="button" class="stop" id="stopBtn" aria-label="Stop">Stop</button>
+    <button type="button" class="r" data-cmd="R" aria-label="Turn right"><svg viewBox="0 0 24 24"><path d="M12 4l9 15H3z"/></svg></button>
+    <button type="button" class="b" data-cmd="B" aria-label="Reverse"><svg viewBox="0 0 24 24"><path d="M12 4l9 15H3z"/></svg></button>
+  </div>
+  <p class="hint">Hold a direction to drive. Let go to stop.</p>
+
+  <details><summary>Message log</summary><pre id="log"></pre></details>
+</main>
+
+<script>
+(() => {
+  "use strict";
+
+  // Settings. Match these to the robot code (warning and critical are "above normal air").
+  const CONFIG = { baud: 9600, gaugeMax: 600, warnDelta: 40, critDelta: 120, silenceMs: 10000 };
+
+  const $ = (id) => document.getElementById(id);
+  const S = { connected:false, lost:false, lastRx:0, raw:null, base:null, gas:"idle", warming:false,
+              mode:null, dist:null, temp:null, hum:null, event:"" };
+  let port = null, reader = null, writer = null, loopPromise = null, active = null;
+  const logLines = [];
+  const enc = new TextEncoder();
+  // Inside the Android app, a native bridge named "Android" handles Bluetooth instead of Web Serial.
+  const NATIVE = typeof window.Android !== "undefined";
+
+  // ---------- Showing things on screen ----------
+  const STATE_TEXT = { idle:"No data", ok:"Clear air", warning:"Gas warning", critical:"Dangerous gas" };
+
+  function pct(v){ return Math.max(0, Math.min(100, v / CONFIG.gaugeMax * 100)); }
+  function show(v, d){ return v == null || Number.isNaN(v) ? "–" : (d ? v.toFixed(d) : String(Math.round(v))); }
+
+  function render(){
+    const warm = S.warming && S.gas === "ok";
+    document.documentElement.dataset.gas = S.gas;
+    $("gasRaw").textContent = show(S.raw);
+    $("gasState").textContent = warm ? "Sensor warming up" : STATE_TEXT[S.gas];
+    $("fill").style.width = S.raw == null ? "0%" : pct(S.raw) + "%";
+
+    const hasBase = S.base != null;
+    [["tBase", S.base], ["tWarn", hasBase && S.base + CONFIG.warnDelta], ["tCrit", hasBase && S.base + CONFIG.critDelta]]
+      .forEach(([id, v]) => { $(id).hidden = !hasBase; if (hasBase) $(id).style.left = pct(v) + "%"; });
+    $("vBase").textContent = show(S.base);
+    $("vWarn").textContent = hasBase ? S.base + CONFIG.warnDelta : "–";
+    $("vCrit").textContent = hasBase ? S.base + CONFIG.critDelta : "–";
+
+    const banner = $("banner");
+    banner.hidden = !(S.gas === "warning" || S.gas === "critical");
+    banner.textContent = S.gas === "critical" ? "Dangerous gas. The wheels are locked until the air clears." : "Gas detected. Check the area.";
+
+    const d = $("dist");
+    d.textContent = S.dist == null || S.dist < 0 ? "–" : S.dist;
+    d.className = S.dist != null && S.dist >= 0 ? (S.dist <= 25 ? "near" : S.dist <= 50 ? "mid" : "") : "";
+    $("temp").textContent = show(S.temp, 1);
+    $("hum").textContent = show(S.hum);
+    $("event").textContent = S.event;
+
+    $("mManual").setAttribute("aria-pressed", String(S.mode === "MANUAL"));
+    $("mPatrol").setAttribute("aria-pressed", String(S.mode === "PATROL"));
+    $("pad").classList.toggle("locked", S.mode === "PATROL" || S.gas === "critical");
+    renderLink();
+  }
+
+  function renderLink(){
+    const silent = S.connected && Date.now() - S.lastRx > CONFIG.silenceMs;
+    $("dot").className = S.connected ? (silent ? "stale" : "on") : "";
+    $("linkText").textContent = S.connected
+      ? (silent ? "Connected, but no data for " + Math.round((Date.now() - S.lastRx) / 1000) + " s. Is the robot on?" : "Connected")
+      : (S.lost ? "Connection lost. Tap Connect to try again." : "Not connected");
+    const b = $("connectBtn");
+    b.textContent = S.connected ? "Disconnect" : "Connect";
+    b.dataset.on = String(S.connected);
+  }
+
+  function logLine(text){
+    logLines.push(new Date().toLocaleTimeString([], { hour12:false }) + "  " + text);
+    if (logLines.length > 100) logLines.shift();
+    $("log").textContent = logLines.join("\n");
+  }
+
+  // ---------- Understanding the robot's messages ----------
+  const EVENTS = {
+    "SAFETY,FORWARD_BLOCKED,OBSTACLE":"Blocked: obstacle ahead.",
+    "SAFETY,FORWARD_STOP,OBSTACLE":"Stopped: obstacle ahead.",
+    "PATROL,AVOID,LEFT":"Patrol: turning left.", "PATROL,AVOID,RIGHT":"Patrol: turning right.",
+    "PATROL,AVOID,REVERSE":"Patrol: backing up.",
+    "ERR,SWITCH_TO_MANUAL_FIRST":"Switch to Manual to drive.",
+    "ERR,GAS_CRITICAL_MOTOR_LOCK":"Wheels are locked while the gas is dangerous.",
+    "SMS,DISABLED":"SMS is switched off in the robot code."
+  };
+
+  function setGas(state){
+    if (state !== S.gas && (state === "warning" || state === "critical") && navigator.vibrate) {
+      navigator.vibrate(state === "critical" ? [300, 100, 300, 100, 300] : [200]);
+    }
+    S.gas = state;
+  }
+
+  function handleLine(line){
+    S.lastRx = Date.now();
+    logLine(line);
+    const parts = line.split(","), kv = {};
+    parts.forEach((p) => { const i = p.indexOf("="); if (i > 0) kv[p.slice(0, i)] = p.slice(i + 1); });
+    const head = parts[0];
+
+    if (kv.GAS !== undefined) S.raw = Number(kv.GAS);          // STATUS lines
+    if (kv.RAW !== undefined) S.raw = Number(kv.RAW);          // alert and sensor lines
+    if (kv.BASE !== undefined) S.base = Number(kv.BASE);
+    if (kv.DIST !== undefined && head !== "STATUS") S.dist = Number(kv.DIST);
+    if (head === "STATUS") {
+      if (kv.MODE) S.mode = kv.MODE;
+      if (kv.DIST !== undefined) S.dist = Number(kv.DIST);
+      if (S.gas === "idle") S.gas = "ok";
+    } else if (head === "ENV") {
+      S.temp = kv.TEMP === "NA" ? null : Number(kv.TEMP);
+      S.hum = kv.HUM === "NA" ? null : Number(kv.HUM);
+    } else if (head === "MODE") {
+      S.mode = parts[1];
+    } else if (head === "ALERT") {
+      if (parts[1] === "GAS_WARNING") setGas("warning");
+      else if (parts[1] === "GAS_CRITICAL") setGas("critical");
+      else if (parts[1] === "GAS_CLEARED") setGas("ok");
+    } else if (head === "GAS") {
+      if (parts[1] === "WARMUP") S.warming = true;
+      else if (parts[1] === "READY") S.warming = false;
+      else if (kv.STATE === "CRITICAL") setGas("critical");
+      else if (kv.STATE === "WARNING") setGas("warning");
+    }
+    if (EVENTS[line]) S.event = EVENTS[line];
+    else if (line.indexOf("SMS,GAS_ALERT,SENT") === 0) S.event = "Alert text message sent.";
+    else if (line.indexOf("SMS,GAS_ALERT,FAILED") === 0) S.event = "Alert text message failed. Retrying.";
+    render();
+  }
+
+  // ---------- Bluetooth connection (Web Serial over the paired HC-05) ----------
+  async function send(ch){
+    if (!S.connected) return false;
+    if (NATIVE) { try { window.Android.send(ch); return true; } catch (e) { return false; } }
+    if (!writer) return false;
+    try { await writer.write(enc.encode(ch)); return true; }
+    catch (e) { logLine("Send failed: " + e.message); return false; }
+  }
+
+  async function readLoop(){
+    const dec = new TextDecoder();
+    let buf = "";
+    while (port && port.readable && S.connected) {
+      reader = port.readable.getReader();
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream:true });
+          let i;
+          while ((i = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, i).replace(/\r/g, "").trim();
+            buf = buf.slice(i + 1);
+            if (line) handleLine(line);
+          }
+          if (buf.length > 400) buf = "";                       // never let junk pile up
+        }
+      } catch (e) {
+        await new Promise((r) => setTimeout(r, 50));
+      } finally {
+        reader.releaseLock();
+      }
+    }
+    if (S.connected) {                                          // the link dropped by itself
+      S.connected = false; S.lost = true;
+      try { writer && writer.releaseLock(); } catch (e) {}
+      try { port && await port.close(); } catch (e) {}
+      port = reader = writer = null;
+      render();
+    }
+  }
+
+  async function connect(){
+    S.lost = false;
+    if (NATIVE) { window.Android.connect(); return; }
+    try {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: CONFIG.baud });
+      writer = port.writable.getWriter();
+      S.connected = true; S.lastRx = Date.now();
+      render();
+      loopPromise = readLoop();
+    } catch (e) {
+      port = null;
+      if (e.name !== "NotFoundError") {                         // NotFoundError = you closed the picker
+        S.event = "Couldn’t open the connection. Pair the HC-05 in Bluetooth settings and switch the robot on.";
+      }
+      render();
+    }
+  }
+
+  async function disconnect(){
+    if (NATIVE) { await send("S"); window.Android.disconnect(); S.connected = false; render(); return; }
+    if (!port) return;
+    await send("S");
+    S.connected = false;
+    try { reader && await reader.cancel(); } catch (e) {}
+    try { await loopPromise; } catch (e) {}
+    try { writer && writer.releaseLock(); } catch (e) {}
+    try { await port.close(); } catch (e) {}
+    port = reader = writer = null;
+    render();
+  }
+
+  // Called by the Android app (native Bluetooth) with each line and each link change.
+  window.onRobotLine = (line) => handleLine(line);
+  window.onLink = (state, msg) => {
+    if (state === "connected") { S.connected = true; S.lost = false; S.lastRx = Date.now(); S.event = ""; }
+    else if (state === "lost") { S.connected = false; S.lost = true; }
+    else if (state === "error") { S.connected = false; S.event = msg || "Couldn’t connect."; }
+    render();
+  };
+
+  // ---------- Buttons ----------
+  function press(btn){
+    if ($("pad").classList.contains("locked")) {
+      S.event = S.gas === "critical" ? "Wheels are locked while the gas is dangerous." : "Switch to Manual to drive.";
+      render(); return;
+    }
+    if (active) return;
+    active = btn; btn.classList.add("on");
+    send(btn.dataset.cmd);
+  }
+  function release(btn){
+    if (active !== btn) return;
+    active = null; btn.classList.remove("on");
+    send("S");
+  }
+
+  document.querySelectorAll("#pad [data-cmd]").forEach((btn) => {
+    btn.addEventListener("pointerdown", (e) => { e.preventDefault(); btn.setPointerCapture(e.pointerId); press(btn); });
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach((ev) => btn.addEventListener(ev, () => release(btn)));
+    btn.addEventListener("contextmenu", (e) => e.preventDefault());
+  });
+  $("stopBtn").addEventListener("click", () => send("S"));
+  $("mManual").addEventListener("click", () => send("M"));
+  $("mPatrol").addEventListener("click", () => send("P"));
+  $("connectBtn").addEventListener("click", () => (S.connected ? disconnect() : connect()));
+
+  // Keyboard (handy on a laptop): arrows or WASD to drive, space to stop.
+  const KEYS = { ArrowUp:"F", w:"F", ArrowDown:"B", s:"B", ArrowLeft:"L", a:"L", ArrowRight:"R", d:"R" };
+  window.addEventListener("keydown", (e) => {
+    if (e.repeat) return;
+    if (e.key === " ") { e.preventDefault(); send("S"); return; }
+    const c = KEYS[e.key]; if (c) press(document.querySelector('#pad [data-cmd="' + c + '"]'));
+  });
+  window.addEventListener("keyup", (e) => {
+    const c = KEYS[e.key]; if (c) release(document.querySelector('#pad [data-cmd="' + c + '"]'));
+  });
+  window.addEventListener("blur", () => { if (active) release(active); });
+
+  // ---------- Start ----------
+  if (!NATIVE && !("serial" in navigator)) {
+    $("unsupported").hidden = false;
+    $("connectBtn").disabled = true;
+  }
+  setInterval(renderLink, 1000);
+  render();
+})();
+</script>
+</body>
+</html>
