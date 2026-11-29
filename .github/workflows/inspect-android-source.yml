@@ -1,0 +1,33 @@
+name: Inspect Android source (temporary)
+
+on:
+  push:
+    branches: [fix/android-bluetooth-permissions]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/android-bluetooth-permissions
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Extract Android source for review
+        run: |
+          unzip -o patrol-bot-app.zip -d project
+          {
+            echo "=== ANDROID MANIFEST ==="
+            find project -name AndroidManifest.xml -print -exec cat {} \;
+            echo
+            echo "=== JAVA/KOTLIN SOURCE ==="
+            find project -type f \( -name '*.java' -o -name '*.kt' \) -print -exec sh -c 'echo; echo "--- $1 ---"; cat "$1"' _ {} \;
+          } > android-source-inspection.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add android-source-inspection.txt
+          git commit -m "chore: expose Android source for Bluetooth review" || true
+          git push
