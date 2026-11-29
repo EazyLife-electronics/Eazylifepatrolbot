@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/android-bluetooth-permissions]
   workflow_dispatch:
 
 jobs:
@@ -14,6 +14,13 @@ jobs:
       # The Android project is stored as patrol-bot-app.zip in the repo.
       - name: Unpack project
         run: unzip -o patrol-bot-app.zip -d project
+
+      # Apply branch-maintained native Android fixes without modifying the source ZIP.
+      - name: Patch Android Bluetooth permissions
+        run: |
+          if [ -f scripts/patch_android_bluetooth.py ]; then
+            python3 scripts/patch_android_bluetooth.py
+          fi
 
       # If index.html exists in the repo root, use it as the app screen.
       # Edit that one file and the app and the web page both update.
