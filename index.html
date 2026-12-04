@@ -96,12 +96,29 @@ details{ margin-top:22px; }
 summary{ cursor:pointer; color:var(--muted); }
 pre{ margin:8px 0 0; padding:10px; max-height:220px; overflow:auto; background:var(--panel); border-radius:8px; font-size:13px; line-height:1.35; white-space:pre-wrap; }
 @media (prefers-reduced-motion: reduce){ #fill{ transition:none; } }
+
+/* Buttons and the gas limits page */
+.ghost{ border:0; border-radius:999px; padding:10px 18px; font-weight:600; background:transparent; color:var(--ink); box-shadow:inset 0 0 0 2px var(--line); cursor:pointer; }
+.primary{ border:0; border-radius:999px; padding:12px 28px; font-weight:600; background:var(--accent); color:var(--on); cursor:pointer; }
+.lead{ color:var(--muted); margin:14px 0 0; }
+.group{ margin-top:22px; border-top:1px solid var(--line); }
+.group h2{ font-size:20px; margin:12px 0 2px; }
+.field{ display:flex; align-items:center; justify-content:space-between; gap:14px; padding:10px 0; }
+.field .name{ flex:1; }
+.field small{ display:block; color:var(--muted); font-size:14px; }
+.field input{ width:108px; font:inherit; font-size:22px; font-weight:600; text-align:right; padding:8px 10px; border-radius:8px; border:2px solid var(--line); background:var(--panel); color:var(--ink); font-variant-numeric:tabular-nums; }
+.note{ color:var(--muted); font-size:15px; margin:18px 0 0; }
+#formMsg{ min-height:1.4em; margin:12px 0 0; font-weight:600; }
+#formMsg[data-kind="error"]{ color:var(--crit); }
+#formMsg[data-kind="ok"]{ color:var(--ok); }
+.actions{ display:flex; gap:12px; margin-top:12px; flex-wrap:wrap; }
 </style>
 </head>
 <body>
-<main>
+<main id="dash">
   <header>
     <h1>Patrol bot</h1>
+    <button id="settingsBtn" type="button" class="ghost">Gas limits</button>
     <button id="connectBtn" type="button">Connect</button>
     <div class="link"><span id="dot"></span><span id="linkText">Not connected</span></div>
   </header>
@@ -113,7 +130,7 @@ pre{ margin:8px 0 0; padding:10px; max-height:220px; overflow:auto; background:v
     <div class="reading"><span class="num" id="gasRaw">–</span><span class="state" id="gasState">No data</span></div>
     <div class="track">
       <div id="fill"></div>
-      <i class="tick base" id="tBase" hidden></i><i class="tick warn" id="tWarn" hidden></i><i class="tick crit" id="tCrit" hidden></i>
+      <i class="tick base" id="tBase" hidden></i><i class="tick warn" id="tWarn"></i><i class="tick crit" id="tCrit"></i>
     </div>
     <div class="legend">
       <span><i class="base"></i>Normal air <b id="vBase">–</b></span>
@@ -146,12 +163,46 @@ pre{ margin:8px 0 0; padding:10px; max-height:220px; overflow:auto; background:v
   <details><summary>Message log</summary><pre id="log"></pre></details>
 </main>
 
+<main id="settingsView" hidden>
+  <header>
+    <h1>Gas limits</h1>
+    <button id="backBtn" type="button" class="ghost">Back</button>
+  </header>
+  <p class="lead">Set these to match the numbers in the robot code. They are saved on this phone and used every time you open the app.</p>
+
+  <section class="group">
+    <h2>Normal air</h2>
+    <label class="field"><span class="name">Highest clean-air reading<small>GAS_BASELINE_MAX</small></span><input id="f_baseMax" type="number" inputmode="numeric" min="0" step="1"></label>
+  </section>
+  <section class="group">
+    <h2>Warning</h2>
+    <label class="field"><span class="name">Reading that means gas is present<small>GAS_WARNING_ABS</small></span><input id="f_warnAbs" type="number" inputmode="numeric" min="0" step="1"></label>
+    <label class="field"><span class="name">Rise above normal air<small>GAS_WARNING_DELTA</small></span><input id="f_warnDelta" type="number" inputmode="numeric" min="0" step="1"></label>
+  </section>
+  <section class="group">
+    <h2>Danger</h2>
+    <label class="field"><span class="name">Reading that means danger<small>GAS_CRITICAL_ABS</small></span><input id="f_critAbs" type="number" inputmode="numeric" min="0" step="1"></label>
+    <label class="field"><span class="name">Rise above normal air<small>GAS_CRITICAL_DELTA</small></span><input id="f_critDelta" type="number" inputmode="numeric" min="0" step="1"></label>
+  </section>
+  <section class="group">
+    <h2>Meter</h2>
+    <label class="field"><span class="name">Highest number on the meter<small>App only, the robot doesn’t use it</small></span><input id="f_gaugeMax" type="number" inputmode="numeric" min="1" step="1"></label>
+  </section>
+
+  <p class="note">The robot raises each alert when either its reading or its rise is reached, so the meter marks whichever of the two comes first.</p>
+  <p id="formMsg" role="status"></p>
+  <div class="actions">
+    <button id="saveBtn" type="button" class="primary">Save</button>
+    <button id="resetBtn" type="button" class="ghost">Reset to defaults</button>
+  </div>
+</main>
+
 <script>
 (() => {
   "use strict";
 
-  // Settings. Match these to the robot code (warning and critical are "above normal air").
-  const CONFIG = { baud: 9600, gaugeMax: 600, warnDelta: 40, critDelta: 120, silenceMs: 10000 };
+  // Connection settings. (The gas limits live on the Gas limits page and are saved on the phone.)
+  const CONFIG = { baud: 9600, silenceMs: 10000 };
 
   const $ = (id) => document.getElementById(id);
   const S = { connected:false, lost:false, lastRx:0, raw:null, base:null, gas:"idle", warming:false,
@@ -162,10 +213,36 @@ pre{ margin:8px 0 0; padding:10px; max-height:220px; overflow:auto; background:v
   // Inside the Android app, a native bridge named "Android" handles Bluetooth instead of Web Serial.
   const NATIVE = typeof window.Android !== "undefined";
 
+  // ---------- Gas limits: defaults match the robot code, your saved values replace them ----------
+  const DEFAULT_LIMITS = { gaugeMax:400, baseMax:25, warnAbs:65, critAbs:145, warnDelta:30, critDelta:80 };
+  const FIELDS = Object.keys(DEFAULT_LIMITS);
+  const LIMITS_KEY = "patrolbot.gasLimits.v1";
+
+  function loadLimits(){
+    const out = Object.assign({}, DEFAULT_LIMITS);
+    try {
+      const saved = JSON.parse(localStorage.getItem(LIMITS_KEY) || "{}");
+      FIELDS.forEach((k) => { if (Number.isFinite(saved[k])) out[k] = saved[k]; });
+    } catch (e) { /* no saved values, or storage is blocked: use the defaults */ }
+    return out;
+  }
+  function saveLimits(obj){
+    try { localStorage.setItem(LIMITS_KEY, JSON.stringify(obj)); return true; }
+    catch (e) { return false; }
+  }
+  let LIM = loadLimits();
+
+  // Where the meter marks Warning and Danger: the robot alerts at whichever comes first,
+  // its absolute reading or its rise above normal air.
+  function levels(){
+    const base = S.base != null ? S.base : LIM.baseMax;
+    return { warn: Math.min(LIM.warnAbs, base + LIM.warnDelta), crit: Math.min(LIM.critAbs, base + LIM.critDelta) };
+  }
+
   // ---------- Showing things on screen ----------
   const STATE_TEXT = { idle:"No data", ok:"Clear air", warning:"Gas warning", critical:"Dangerous gas" };
 
-  function pct(v){ return Math.max(0, Math.min(100, v / CONFIG.gaugeMax * 100)); }
+  function pct(v){ return Math.max(0, Math.min(100, v / LIM.gaugeMax * 100)); }
   function show(v, d){ return v == null || Number.isNaN(v) ? "–" : (d ? v.toFixed(d) : String(Math.round(v))); }
 
   function render(){
@@ -175,12 +252,15 @@ pre{ margin:8px 0 0; padding:10px; max-height:220px; overflow:auto; background:v
     $("gasState").textContent = warm ? "Sensor warming up" : STATE_TEXT[S.gas];
     $("fill").style.width = S.raw == null ? "0%" : pct(S.raw) + "%";
 
+    const L = levels();
     const hasBase = S.base != null;
-    [["tBase", S.base], ["tWarn", hasBase && S.base + CONFIG.warnDelta], ["tCrit", hasBase && S.base + CONFIG.critDelta]]
-      .forEach(([id, v]) => { $(id).hidden = !hasBase; if (hasBase) $(id).style.left = pct(v) + "%"; });
+    $("tBase").hidden = !hasBase;
+    if (hasBase) $("tBase").style.left = pct(S.base) + "%";
+    $("tWarn").style.left = pct(L.warn) + "%";
+    $("tCrit").style.left = pct(L.crit) + "%";
     $("vBase").textContent = show(S.base);
-    $("vWarn").textContent = hasBase ? S.base + CONFIG.warnDelta : "–";
-    $("vCrit").textContent = hasBase ? S.base + CONFIG.critDelta : "–";
+    $("vWarn").textContent = L.warn;
+    $("vCrit").textContent = L.crit;
 
     const banner = $("banner");
     banner.hidden = !(S.gas === "warning" || S.gas === "critical");
@@ -222,6 +302,9 @@ pre{ margin:8px 0 0; padding:10px; max-height:220px; overflow:auto; background:v
     "SAFETY,FORWARD_STOP,OBSTACLE":"Stopped: obstacle ahead.",
     "PATROL,AVOID,LEFT":"Patrol: turning left.", "PATROL,AVOID,RIGHT":"Patrol: turning right.",
     "PATROL,AVOID,REVERSE":"Patrol: backing up.",
+    "PATROL,ESCAPE,UTURN":"Patrol: turning around.",
+    "PATROL,STUCK,ESCAPE":"Patrol: stuck, backing out and turning around.",
+    "PATROL,NUDGE,BACK":"Patrol: too close, backing up a little.",
     "ERR,SWITCH_TO_MANUAL_FIRST":"Switch to Manual to drive.",
     "ERR,GAS_CRITICAL_MOTOR_LOCK":"Wheels are locked while the gas is dangerous.",
     "SMS,DISABLED":"SMS is switched off in the robot code."
@@ -381,15 +464,58 @@ pre{ margin:8px 0 0; padding:10px; max-height:220px; overflow:auto; background:v
 
   // Keyboard (handy on a laptop): arrows or WASD to drive, space to stop.
   const KEYS = { ArrowUp:"F", w:"F", ArrowDown:"B", s:"B", ArrowLeft:"L", a:"L", ArrowRight:"R", d:"R" };
+  const typing = (e) => e.target && e.target.tagName === "INPUT";   // never drive while typing a number
   window.addEventListener("keydown", (e) => {
-    if (e.repeat) return;
+    if (e.repeat || typing(e) || !$("settingsView").hidden) return;
     if (e.key === " ") { e.preventDefault(); send("S"); return; }
     const c = KEYS[e.key]; if (c) press(document.querySelector('#pad [data-cmd="' + c + '"]'));
   });
   window.addEventListener("keyup", (e) => {
+    if (typing(e)) return;
     const c = KEYS[e.key]; if (c) release(document.querySelector('#pad [data-cmd="' + c + '"]'));
   });
   window.addEventListener("blur", () => { if (active) release(active); });
+
+  // ---------- Gas limits page (saved on this phone) ----------
+  function showView(name){
+    const settings = name === "settings";
+    $("dash").hidden = settings;
+    $("settingsView").hidden = !settings;
+    if (settings) { fillForm(LIM); setMsg("", ""); }
+    window.scrollTo(0, 0);
+  }
+  function fillForm(src){ FIELDS.forEach((k) => { $("f_" + k).value = src[k]; }); }
+  function setMsg(text, kind){ const m = $("formMsg"); m.textContent = text; m.dataset.kind = kind || ""; }
+
+  function readForm(){
+    const o = {};
+    for (const k of FIELDS) {
+      const raw = $("f_" + k).value.trim(), v = Number(raw);
+      if (raw === "" || !Number.isInteger(v) || v < 0) return { error: "Use whole numbers, 0 or more, in every box." };
+      o[k] = v;
+    }
+    if (o.baseMax >= o.warnAbs) return { error: "The highest clean-air reading must be lower than the warning reading." };
+    if (o.warnAbs >= o.critAbs) return { error: "The warning reading must be lower than the danger reading." };
+    if (o.warnDelta >= o.critDelta) return { error: "The warning rise must be smaller than the danger rise." };
+    if (o.gaugeMax <= o.critAbs) return { error: "The meter scale must be higher than the danger reading." };
+    return { value: o };
+  }
+
+  $("settingsBtn").addEventListener("click", () => { history.pushState({ view:"settings" }, ""); showView("settings"); });
+  $("backBtn").addEventListener("click", () => {
+    if (history.state && history.state.view === "settings") history.back(); else showView("dash");
+  });
+  window.addEventListener("popstate", () => showView(history.state && history.state.view === "settings" ? "settings" : "dash"));
+
+  $("saveBtn").addEventListener("click", () => {
+    const r = readForm();
+    if (r.error) { setMsg(r.error, "error"); return; }
+    LIM = r.value;
+    const saved = saveLimits(LIM);
+    setMsg(saved ? "Saved on this phone." : "Applied for now, but this browser can’t keep it for next time.", saved ? "ok" : "error");
+    render();
+  });
+  $("resetBtn").addEventListener("click", () => { fillForm(DEFAULT_LIMITS); setMsg("Defaults filled in. Tap Save to keep them.", ""); });
 
   // ---------- Start ----------
   if (!NATIVE && !("serial" in navigator)) {
